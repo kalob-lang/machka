@@ -14,7 +14,7 @@ import ImportConflictModal from './components/ImportConflictModal';
 import ErrorModal from './components/ErrorModal';
 import pako from 'pako';
 import AddWordModal from './components/AddWordModal';
-import { lexiconData } from './vendor/kalobLexicon';
+import { lexiconData } from 'kalob-spell';
 
 export interface CompoundWord {
   id: string;
