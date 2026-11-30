@@ -7,6 +7,7 @@ import { useSource, getCreationDate } from '../SourceContext';
 import pako from 'pako';
 import ModeHelpAlert from './ModeHelpAlert';
 import { Abjhad } from '../vendor/scripts/Abjhad';
+import { formatTransliteratedText } from '../utils/transliteration';
 
 // Helper to decode from base64 Uint8Array
 const atobUint8Array = (b64: string) => {
@@ -44,7 +45,13 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
   translationSanitization
 }) => {
   const { source, decompressedContent } = useSource();
-  const { setError, handleSetItem, updateStorageVersion, transliterationEnabled, transliterationScript, transliterationFont, transliterationFontSizeMultiplier } = useApp();
+  const { setError, handleSetItem, updateStorageVersion } = useApp();
+
+  const transliterationEnabled = Boolean(source?.transliterationEnabled);
+  const transliterationScript = source?.transliterationScript || Abjhad.name;
+  const transliterationFont = source?.transliterationFont || 'System Default';
+  const transliterationFontSizeMultiplier = source?.transliterationFontSizeMultiplier ?? 1;
+  const isTransliterating = transliterationEnabled && transliterationScript === Abjhad.name;
 
   const [title, setTitle] = useState('');
   const [filename, setFilename] = useState('');
@@ -71,6 +78,7 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
   const [originalCompressionLevel, setOriginalCompressionLevel] = useState(1);
   const [includeNotes, setIncludeNotes] = useState(true);
   const exportSectionRef = useRef<HTMLDivElement>(null);
+  const loadedSourceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (shouldScrollToPreview && !isLoading && exportSectionRef.current) {
@@ -114,77 +122,115 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
     }
   };
 
+  const sourceId = source?.id;
+  const sourceTitle = source?.title || '';
+  const sourceFilename = source?.filename || '';
+  const sourceRule = source?.segmentationRule || '\n';
+  const sourceCancelTriggers = source?.cancelTriggers?.join('\n') || '';
+  const sourceCompression = source?.compression || false;
+  const sourceCompressionLevel = source?.compressionLevel === undefined ? 1 : source.compressionLevel;
+
   useEffect(() => {
-    if (source) {
-      setIsLoading(true);
-      setTitle(source.title);
-      setFilename(source.filename);
-      setFilenameError(null);
-      setContent(decompressedContent);
-      setOriginalTitle(source.title);
-      setOriginalFilename(source.filename);
-      setOriginalContent(decompressedContent);
-      const rule = source.segmentationRule || '\n';
-      setSegmentationRule(rule);
-      setOriginalSegmentationRule(rule);
-      const initialCancelTriggers = source.cancelTriggers?.join('\n') || '';
-      setCancelTriggers(initialCancelTriggers);
-      setOriginalCancelTriggers(initialCancelTriggers);
-      validateRegex(rule);
-      setSourceSize(calculateSourceSize(source.id));
-      
-      const compression = source.compression || false;
-      const level = source.compressionLevel === undefined ? 1 : source.compressionLevel;
-      setIsCompressed(compression);
-      setCompressionLevel(level);
-      setOriginalCompression(compression);
-      setOriginalCompressionLevel(level);
-
-      let translations: Record<string, any> = {};
-      const rawTranslations = localStorage.getItem(`translations_${source.id}`);
-      if (rawTranslations) {
-        try {
-          let decompressed = rawTranslations;
-          if (source.compression) {
-            decompressed = pako.inflate(atobUint8Array(rawTranslations), { to: 'string' });
-          }
-          translations = JSON.parse(decompressed);
-        } catch (e: any) {
-          setError({ title: 'Data Error', message: `Could not read translations: ${e.message}` });
-        }
-      }
-      setTranslatedTitle((translations as any)['__title__'] || '');
-
-      let workerTranslations = { ...translations };
-      if (transliterationEnabled && transliterationScript === Abjhad.name) {
-         Object.keys(workerTranslations).forEach(key => {
-             const data = workerTranslations[key];
-             if (typeof data === 'object' && data !== null && data.text) {
-                 workerTranslations[key] = { ...data, text: Abjhad.transliterate(data.text) };
-             } else if (typeof data === 'string') {
-                 workerTranslations[key] = Abjhad.transliterate(data);
-             }
-         });
-      }
-
-      const worker = new Worker(process.env.PUBLIC_URL + '/worker.js');
-      worker.onmessage = (e) => {
-        if (e.data.task === 'stats') {
-          setStats(e.data.stats);
-          setRenderedContent(e.data.renderedContent);
-          setIsLoading(false);
-        }
-      };
-      worker.postMessage({ 
-        task: 'stats', 
-        content: decompressedContent, 
-        segmentationRule: rule, 
-        cancelTriggers: initialCancelTriggers.split('\n'),
-        translations: workerTranslations, 
-        translationSanitization 
-      });
+    if (!sourceId) {
+      loadedSourceIdRef.current = null;
+      return;
     }
-  }, [source, translationsVersion, decompressedContent, setError, translationSanitization, transliterationEnabled, transliterationScript]);
+    setTitle(sourceTitle);
+    setFilename(sourceFilename);
+    setFilenameError(null);
+    setContent(decompressedContent);
+    setOriginalTitle(sourceTitle);
+    setOriginalFilename(sourceFilename);
+    setOriginalContent(decompressedContent);
+    setSegmentationRule(sourceRule);
+    setOriginalSegmentationRule(sourceRule);
+    setCancelTriggers(sourceCancelTriggers);
+    setOriginalCancelTriggers(sourceCancelTriggers);
+    validateRegex(sourceRule);
+    setIsCompressed(sourceCompression);
+    setCompressionLevel(sourceCompressionLevel);
+    setOriginalCompression(sourceCompression);
+    setOriginalCompressionLevel(sourceCompressionLevel);
+  }, [
+    sourceId,
+    sourceTitle,
+    sourceFilename,
+    decompressedContent,
+    sourceRule,
+    sourceCancelTriggers,
+    sourceCompression,
+    sourceCompressionLevel,
+  ]);
+
+  useEffect(() => {
+    if (!sourceId) return;
+
+    if (loadedSourceIdRef.current !== sourceId) {
+      setIsLoading(true);
+      loadedSourceIdRef.current = sourceId;
+    }
+    setSourceSize(calculateSourceSize(sourceId));
+
+    let translations: Record<string, any> = {};
+    const rawTranslations = localStorage.getItem(`translations_${sourceId}`);
+    if (rawTranslations) {
+      try {
+        let decompressed = rawTranslations;
+        if (sourceCompression) {
+          decompressed = pako.inflate(atobUint8Array(rawTranslations), { to: 'string' });
+        }
+        translations = JSON.parse(decompressed);
+      } catch (e: any) {
+        setError({ title: 'Data Error', message: `Could not read translations: ${e.message}` });
+      }
+    }
+    setTranslatedTitle((translations as any)['__title__'] || '');
+
+    let workerTranslations = { ...translations };
+    Object.keys(workerTranslations).forEach(key => {
+      const data = workerTranslations[key];
+      if (typeof data === 'object' && data !== null && data.text) {
+        workerTranslations[key] = {
+          ...data,
+          text: formatTransliteratedText(data.text, isTransliterating, transliterationScript),
+        };
+      } else if (typeof data === 'string') {
+        workerTranslations[key] = formatTransliteratedText(data, isTransliterating, transliterationScript);
+      }
+    });
+
+    const worker = new Worker(process.env.PUBLIC_URL + '/worker.js');
+    worker.onmessage = (e) => {
+      if (e.data.task === 'stats') {
+        setStats(e.data.stats);
+        setRenderedContent(e.data.renderedContent);
+        setIsLoading(false);
+      }
+    };
+    worker.postMessage({
+      task: 'stats',
+      content: decompressedContent,
+      segmentationRule: sourceRule,
+      cancelTriggers: sourceCancelTriggers.split('\n'),
+      translations: workerTranslations,
+      translationSanitization
+    });
+
+    return () => {
+      worker.terminate();
+    };
+  }, [
+    sourceId,
+    sourceCompression,
+    sourceRule,
+    sourceCancelTriggers,
+    decompressedContent,
+    translationsVersion,
+    setError,
+    translationSanitization,
+    isTransliterating,
+    transliterationScript,
+  ]);
 
 
 
@@ -352,6 +398,27 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
     if (source) {
       onDuplicate(source);
     }
+  };
+
+  const handleTransliterationEnabledChange = (enabled: boolean) => {
+    if (!source) return;
+    onSourceUpdate({
+      ...source,
+      transliterationEnabled: enabled,
+      transliterationScript: source.transliterationScript || Abjhad.name,
+      transliterationFont: source.transliterationFont || 'System Default',
+      transliterationFontSizeMultiplier: source.transliterationFontSizeMultiplier ?? 1,
+    });
+  };
+
+  const handleTransliterationChange = (
+    updates: Partial<Pick<Source, 'transliterationScript' | 'transliterationFont' | 'transliterationFontSizeMultiplier'>>
+  ) => {
+    if (!source) return;
+    onSourceUpdate({
+      ...source,
+      ...updates,
+    });
   };
 
   const saveFile = async (content: string, filename: string, mimeType: string) => {
@@ -589,6 +656,59 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
             </Card.Body>
           </Card>
 
+          <Card className="mt-4">
+            <Card.Header>Transliteration</Card.Header>
+            <Card.Body>
+              <Form.Check
+                type="switch"
+                id="transliteration-enabled-switch"
+                label="Enable Transliteration"
+                checked={transliterationEnabled}
+                onChange={(e) => handleTransliterationEnabledChange(e.target.checked)}
+              />
+              <Form.Text muted>
+                Transliteration settings are saved per source. Wrap text in <code>#[</code> and <code>]#</code> to keep sections untransliterated in rendered output.
+              </Form.Text>
+              {transliterationEnabled && (
+                <>
+                  <Form.Group controlId="transliterationScriptSelect" className="mt-3">
+                    <Form.Label>Writing System</Form.Label>
+                    <Form.Control
+                      as="select"
+                      value={transliterationScript}
+                      onChange={(e) => handleTransliterationChange({ transliterationScript: e.target.value })}
+                    >
+                      {/* Currently only Abjhad is supported, but this can be dynamically populated in the future */}
+                      <option value={Abjhad.name}>{Abjhad.name}</option>
+                    </Form.Control>
+                  </Form.Group>
+                  <Form.Group controlId="transliterationFontSelect" className="mt-3">
+                    <Form.Label>Font</Form.Label>
+                    <Form.Control
+                      as="select"
+                      value={transliterationFont}
+                      onChange={(e) => handleTransliterationChange({ transliterationFont: e.target.value })}
+                    >
+                      {Abjhad.fonts.map(font => (
+                        <option key={font} value={font}>{font}</option>
+                      ))}
+                    </Form.Control>
+                  </Form.Group>
+                  <Form.Group controlId="transliterationFontSizeMultiplier" className="mt-3">
+                    <Form.Label>Font Size Multiplier: {transliterationFontSizeMultiplier.toFixed(2)}x</Form.Label>
+                    <Form.Range
+                      min="0.5"
+                      max="3"
+                      step="0.1"
+                      value={transliterationFontSizeMultiplier}
+                      onChange={(e) => handleTransliterationChange({ transliterationFontSizeMultiplier: parseFloat(e.target.value) })}
+                    />
+                  </Form.Group>
+                </>
+              )}
+            </Card.Body>
+          </Card>
+
           <div className="mt-4" ref={exportSectionRef}>
             <h2>Export</h2>
             <Stack direction="horizontal" gap={3}>
@@ -612,18 +732,22 @@ const SourceEditor: React.FC<SourceEditorProps> = ({
             <Collapse in={showPreview}>
               <Card>
                 <Card.Title id='RenPreviewCollapseCardTitle'>
-                    {transliterationEnabled && transliterationScript === Abjhad.name ? (
-                      <span style={{ fontFamily: transliterationFont, fontSize: `${transliterationFontSizeMultiplier}em` }}>
-                        {Abjhad.transliterate(translatedTitle || title)}
-                      </span>
+                    {translatedTitle ? (
+                      isTransliterating ? (
+                        <span style={{ fontFamily: transliterationFont, fontSize: `${transliterationFontSizeMultiplier}em` }}>
+                          {formatTransliteratedText(translatedTitle, true, transliterationScript)}
+                        </span>
+                      ) : (
+                        formatTransliteratedText(translatedTitle, false)
+                      )
                     ) : (
-                      translatedTitle || title
+                      title
                     )}
                 </Card.Title>
                 <Card.Body>
                   <div 
                     dangerouslySetInnerHTML={{ __html: includeNotes ? renderedContent.html : renderedContent.html_no_notes }} 
-                    style={transliterationEnabled && transliterationScript === Abjhad.name ? {
+                    style={isTransliterating ? {
                       fontFamily: transliterationFont,
                       fontSize: `${transliterationFontSizeMultiplier}em`
                     } : undefined}

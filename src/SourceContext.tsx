@@ -27,31 +27,36 @@ const SourceContext = createContext<SourceContextType | undefined>(undefined);
 export const SourceProvider: React.FC<{ source: Source | null, children: React.ReactNode }> = ({ source, children }) => {
   const { setError } = useApp();
 
+  const sourceContent = source?.content;
+  const sourceCompression = source?.compression;
+  const sourceSegmentationRule = source?.segmentationRule;
+  const sourceCancelTriggers = source?.cancelTriggers;
+
   const decompressedContent = useMemo(() => {
-    if (!source) return '';
-    if (source.compression) {
+    if (sourceContent === undefined) return '';
+    if (sourceCompression) {
       try {
-        const binaryString = atob(source.content)
+        const binaryString = atob(sourceContent)
         const bytes = Uint8Array.from(binaryString, c => c.charCodeAt(0))
         return pako.inflate(bytes, { to: 'string' });
       } catch (err: any) {
         setError({ title: 'Decompression Error', message: `Failed to decompress source content: ${err.message}` });
-        return source.content; // Return raw content on error
+        return sourceContent; // Return raw content on error
       }
     }
-    return source.content;
-  }, [source, setError]);
+    return sourceContent;
+  }, [sourceContent, sourceCompression, setError]);
 
   const { segments, delimiters } = useMemo(() => {
-    if (!source) return { segments: [], delimiters: [] };
-    const rule = source.segmentationRule || '\n';
+    if (sourceContent === undefined) return { segments: [], delimiters: [] };
+    const rule = sourceSegmentationRule || '\n';
     try {
-      return segmentText(decompressedContent, rule, source.cancelTriggers || []);
+      return segmentText(decompressedContent, rule, sourceCancelTriggers || []);
     } catch (e) {
       // Invalid regex, return content as a single segment
       return { segments: [decompressedContent], delimiters: [] };
     }
-  }, [source, decompressedContent]);
+  }, [sourceContent, decompressedContent, sourceSegmentationRule, sourceCancelTriggers]);
 
   return (
     <SourceContext.Provider value={{ source, segments, delimiters, decompressedContent }}>

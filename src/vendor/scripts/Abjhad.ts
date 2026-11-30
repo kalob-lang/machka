@@ -99,6 +99,8 @@ function convertToCypher(text: string, isPure: boolean, useToolU: boolean): stri
 
 const TEMP_LEFT_QUOTE = '\u0002';
 const TEMP_RIGHT_QUOTE = '\u0003';
+const TEMP_UNTRANSLITERATED = '\u0004';
+export const NO_TRANSLITERATE_REGEX = /#\[([\s\S]*?)\]#/g;
 
 export const Abjhad: WritingSystem = {
     name: "Abjhad",
@@ -135,8 +137,14 @@ export const Abjhad: WritingSystem = {
         let pureAbjad = true;
         let doToolUShortcut = true;
         let doTransliterate = true;
-        
-        let processed = text
+
+        const untransliteratedBlocks: string[] = [];
+        const maskedText = text.replace(NO_TRANSLITERATE_REGEX, (_, inner: string) => {
+            untransliteratedBlocks.push(inner);
+            return TEMP_UNTRANSLITERATED;
+        });
+
+        let processed = maskedText
             .split('"')
             .reduce((acc, v, i) => acc + (i % 2 ? TEMP_LEFT_QUOTE : TEMP_RIGHT_QUOTE) + v)
             .replace(/\b[A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)*\b/g, '{$&}'); 
@@ -156,9 +164,11 @@ export const Abjhad: WritingSystem = {
             }
         }
     
+        let blockIndex = 0;
         let final = parts.join('')
             .replaceAll(TEMP_LEFT_QUOTE, quotation[0])
-            .replaceAll(TEMP_RIGHT_QUOTE, quotation[1]);
+            .replaceAll(TEMP_RIGHT_QUOTE, quotation[1])
+            .replaceAll(TEMP_UNTRANSLITERATED, () => untransliteratedBlocks[blockIndex++]);
     
         return final;
     }

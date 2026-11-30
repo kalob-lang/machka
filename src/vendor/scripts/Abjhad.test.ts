@@ -30,4 +30,37 @@ describe('Abjhad.transliterate', () => {
     expect(result).toContain('«\u2009[⟨\u2009');
     expect(result).toContain('\u2009⟩]\u2009»');
   });
+
+  test('renders #[ and ]# delimited text untransliterated without delimiters', () => {
+    const result = Abjhad.transliterate('kalob #[English text]# more');
+    const kalobTranslit = Abjhad.transliterate('kalob');
+    const moreTranslit = Abjhad.transliterate('more');
+
+    expect(result).toBe(`${kalobTranslit} English text ${moreTranslit}`);
+    expect(result).not.toContain('#[');
+    expect(result).not.toContain(']#');
+  });
+
+  test('preserves quotes, brackets, proper nouns, and dollar signs inside #[...]#', () => {
+    const result = Abjhad.transliterate('#[Alice said "Hi [Bob]" for $100 $&]#');
+    expect(result).toBe('Alice said "Hi [Bob]" for $100 $&');
+  });
+
+  test('handles multiple #[...]# blocks and surrounding quotes properly', () => {
+    const result = Abjhad.transliterate('he said "#[Hello]#" and #[World]#');
+    const heSaid = Abjhad.transliterate('he said');
+    const andWord = Abjhad.transliterate('and');
+    expect(result).toBe(`${heSaid} «\u2009Hello\u2009» ${andWord} World`);
+  });
+
+  test('handles multiline #[...]# blocks and nested single brackets', () => {
+    const result = Abjhad.transliterate('kalob #[line 1\n[nested] line 2]#');
+    const kalobTranslit = Abjhad.transliterate('kalob');
+    expect(result).toBe(`${kalobTranslit} line 1\n[nested] line 2`);
+  });
+
+  test('leaves unpaired #[ or ]# untouched', () => {
+    const result = Abjhad.transliterate('kalob #[unclosed');
+    expect(result).toContain('#[');
+  });
 });

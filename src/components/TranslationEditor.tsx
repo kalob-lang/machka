@@ -16,6 +16,7 @@ import ModeHelpAlert from './ModeHelpAlert';
 import ScrollToButtons from './ScrollToButtons';
 import FindReplaceModal from './FindReplaceModal';
 import { Abjhad } from '../vendor/scripts/Abjhad';
+import { formatTransliteratedText } from '../utils/transliteration';
 
 // Helper to decode from base64 Uint8Array
 const atobUint8Array = (b64: string) => {
@@ -58,7 +59,13 @@ function isSelectionInSelector(selection: Selection, selector: string): boolean 
 
 const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTranslationsUpdate, onMemoryUpdate, memoryVersion, scrollToSegment, onScrollToSegmentHandled, isDirty, setIsDirty, onSourceUpdate, onNavigateToMemoryTab }) => {
   const { source, segments, delimiters } = useSource();
-  const { spellCheck, handleSetItem, setError, scrollingReturnButtonsEnabled, scrollingReturnButtonsSensitivity, fuzzySearchThreshold, transliterationEnabled, transliterationScript, transliterationFont, transliterationFontSizeMultiplier } = useApp();
+  const { spellCheck, handleSetItem, setError, scrollingReturnButtonsEnabled, scrollingReturnButtonsSensitivity, fuzzySearchThreshold } = useApp();
+
+  const transliterationEnabled = Boolean(source?.transliterationEnabled);
+  const transliterationScript = source?.transliterationScript || Abjhad.name;
+  const transliterationFont = source?.transliterationFont || 'System Default';
+  const transliterationFontSizeMultiplier = source?.transliterationFontSizeMultiplier ?? 1;
+  const isTransliterating = transliterationEnabled && transliterationScript === Abjhad.name;
 
   const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
 
@@ -365,19 +372,22 @@ const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTransl
     setCurrentTranslation(prev => prev + text);
   }, []);
 
+  const sourceId = source?.id;
+  const sourceCompression = source?.compression;
+
   useEffect(() => {
-    if (source) {
-      if (previousSourceIdRef.current !== source.id) {
+    if (sourceId) {
+      if (previousSourceIdRef.current !== sourceId) {
         setEditingSegment(null);
         setEditingSegmentIndex(null);
-        previousSourceIdRef.current = source.id;
+        previousSourceIdRef.current = sourceId;
       }
       let mems = {};
-      const rawMemories = localStorage.getItem(`memories_${source.id}`);
+      const rawMemories = localStorage.getItem(`memories_${sourceId}`);
       if (rawMemories) {
         try {
           let decompressed = rawMemories;
-          if (source.compression) {
+          if (sourceCompression) {
             decompressed = pako.inflate(atobUint8Array(rawMemories), { to: 'string' });
           }
           mems = JSON.parse(decompressed);
@@ -388,11 +398,11 @@ const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTransl
       setMemories(mems);
 
       let trans = {};
-      const rawTranslations = localStorage.getItem(`translations_${source.id}`);
+      const rawTranslations = localStorage.getItem(`translations_${sourceId}`);
       if (rawTranslations) {
         try {
           let decompressed = rawTranslations;
-          if (source.compression) {
+          if (sourceCompression) {
             decompressed = pako.inflate(atobUint8Array(rawTranslations), { to: 'string' });
           }
           trans = JSON.parse(decompressed);
@@ -408,7 +418,7 @@ const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTransl
       setTranslatedTitle('');
       setVisibleSegmentCount(50);
     }
-  }, [source, memoryVersion, setError]);
+  }, [sourceId, sourceCompression, memoryVersion, setError]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1058,9 +1068,9 @@ const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTransl
     let textToShow = segType === 'Skip' ? segment : (translationText || segment);
     
     let fontStyle: React.CSSProperties = {};
-    if (transliterationEnabled && transliterationScript === Abjhad.name) {
-      if (translationText) {
-        textToShow = Abjhad.transliterate(textToShow);
+    if (translationText && segType !== 'Skip') {
+      textToShow = formatTransliteratedText(textToShow, isTransliterating, transliterationScript);
+      if (isTransliterating) {
         fontStyle = {
           fontFamily: transliterationFont,
           fontSize: `${transliterationFontSizeMultiplier}em`
@@ -1157,12 +1167,16 @@ const TranslationEditor: React.FC<TranslationEditorProps> = ({ onSplit, onTransl
       )}
       <div id="translation-editor-title-bar" className="d-flex justify-content-between align-items-center">
         <h1>
-            {transliterationEnabled && transliterationScript === Abjhad.name && translatedTitle ? (
-                <span style={{ fontFamily: transliterationFont, fontSize: `${transliterationFontSizeMultiplier}em` }}>
-                    {Abjhad.transliterate(translatedTitle)}
-                </span>
+            {translatedTitle ? (
+                isTransliterating ? (
+                    <span style={{ fontFamily: transliterationFont, fontSize: `${transliterationFontSizeMultiplier}em` }}>
+                        {formatTransliteratedText(translatedTitle, true, transliterationScript)}
+                    </span>
+                ) : (
+                    formatTransliteratedText(translatedTitle, false)
+                )
             ) : (
-                translatedTitle || source.title
+                source.title
             )}
         </h1>
         <Stack direction="horizontal" gap={2}>

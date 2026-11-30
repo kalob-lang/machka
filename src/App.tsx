@@ -16,6 +16,7 @@ import ErrorModal from './components/ErrorModal';
 import pako from 'pako';
 import AddWordModal from './components/AddWordModal';
 import { lexiconData } from 'kalob-spell';
+import { stripNoTransliterateDelimiters } from './utils/transliteration';
 
 export interface CompoundWord {
   id: string;
@@ -37,6 +38,10 @@ export interface Source {
   compression?: boolean;
   compressionLevel?: CompressionLevel;
   memoryImports?: { id: string; filename: string; }[];
+  transliterationEnabled?: boolean;
+  transliterationScript?: string;
+  transliterationFont?: string;
+  transliterationFontSizeMultiplier?: number;
 }
 
 // Helper to decode from base64 Uint8Array
@@ -296,7 +301,8 @@ const App: React.FC = () => {
         created: now,
         modified: now,
         compression: defaultCompression,
-        compressionLevel: defaultCompressionLevel
+        compressionLevel: defaultCompressionLevel,
+        transliterationEnabled: false
       };
 
       let finalContent = content;
@@ -501,14 +507,15 @@ const App: React.FC = () => {
     const compression = source.compression === undefined ? defaultCompression : source.compression;
     const compressionLevel = source.compressionLevel === undefined ? defaultCompressionLevel : source.compressionLevel;
 
-    const newSource = { 
+    const newSource: Source = { 
       ...source, 
       id: newId, 
       created: getCreationDate(source) || now,
       modified: now, 
       filename: newFilename || source.filename, 
       compression, 
-      compressionLevel 
+      compressionLevel,
+      transliterationEnabled: source.transliterationEnabled ?? false,
     };
 
     if (newSource.compression) {
@@ -719,7 +726,7 @@ const App: React.FC = () => {
       return segments.map((seg, index) => {
         const transData = translations[seg];
         if (transData?.segmentType === 'Heading' && transData?.outlineLevel !== 'Skip') {
-          return { text: transData.text || seg, index, level: transData.outlineLevel };
+          return { text: transData.text ? stripNoTransliterateDelimiters(transData.text) : seg, index, level: transData.outlineLevel };
         }
         return null;
       }).filter((h): h is Heading => h !== null);
