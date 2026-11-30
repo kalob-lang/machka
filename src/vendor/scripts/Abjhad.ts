@@ -97,6 +97,9 @@ function convertToCypher(text: string, isPure: boolean, useToolU: boolean): stri
     });
 }
 
+const TEMP_LEFT_QUOTE = '\u0002';
+const TEMP_RIGHT_QUOTE = '\u0003';
+
 export const Abjhad: WritingSystem = {
     name: "Abjhad",
     fonts: [
@@ -135,7 +138,7 @@ export const Abjhad: WritingSystem = {
         
         let processed = text
             .split('"')
-            .reduce((acc, v, i) => acc + (i % 2 ? '[' : ']') + v)
+            .reduce((acc, v, i) => acc + (i % 2 ? TEMP_LEFT_QUOTE : TEMP_RIGHT_QUOTE) + v)
             .replace(/\b[A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)*\b/g, '{$&}'); 
     
         let parts = processed.split(/(\{.*?\})/);
@@ -154,8 +157,8 @@ export const Abjhad: WritingSystem = {
         }
     
         let final = parts.join('')
-            .replace(/\[/g, quotation[0])
-            .replace(/]/g, quotation[1]);
+            .replaceAll(TEMP_LEFT_QUOTE, quotation[0])
+            .replaceAll(TEMP_RIGHT_QUOTE, quotation[1]);
     
         return final;
     }

@@ -11,6 +11,7 @@ import { CompressionLevel, useApp } from './AppContext';
 import { SourceProvider, getCreationDate } from './SourceContext';
 import Resizer from './components/Resizer';
 import ImportConflictModal from './components/ImportConflictModal';
+import DuplicateSourceModal from './components/DuplicateSourceModal';
 import ErrorModal from './components/ErrorModal';
 import pako from 'pako';
 import AddWordModal from './components/AddWordModal';
@@ -87,6 +88,7 @@ const App: React.FC = () => {
   const [sourceFilter, setSourceFilter] = useState(() => localStorage.getItem('sourceFilter') || '');
   const [sortOrder, setSortOrder] = useState<SortOrder>(() => (localStorage.getItem('sortOrder') as SortOrder) || 'Alphabetical');
   const [conflictData, setConflictData] = useState<any | null>(null);
+  const [duplicatePromptSource, setDuplicatePromptSource] = useState<Source | null>(null);
   const [translationsVersion, setTranslationsVersion] = useState(0);
   const [memoryVersion, setMemoryVersion] = useState(0);
   const [expandedOutlines, setExpandedOutlines] = useState<Record<string, boolean>>({});
@@ -355,18 +357,81 @@ const App: React.FC = () => {
     }
   };
 
-  const handleDuplicateSource = (source: Source) => {
+  const hasExistingTranslations = (source: Source): boolean => {
+    const rawTranslations = localStorage.getItem(`translations_${source.id}`);
+    if (!rawTranslations) return false;
+    try {
+      let decompressed = rawTranslations;
+      if (source.compression) {
+        decompressed = pako.inflate(atobUint8Array(rawTranslations), { to: 'string' });
+      }
+      const parsed = JSON.parse(decompressed);
+      if (!parsed || typeof parsed !== 'object') return false;
+      return Object.entries(parsed).some(([key, value]) => {
+        if (key === '__title__') {
+          return typeof value === 'string' && value.trim() !== '';
+        }
+        if (typeof value === 'string') {
+          return value.trim() !== '';
+        }
+        if (typeof value === 'object' && value !== null) {
+          const entry = value as { text?: string; note?: string; bookmark?: unknown; segmentType?: string };
+          return Boolean(
+            (typeof entry.text === 'string' && entry.text !== '') ||
+            (typeof entry.note === 'string' && entry.note !== '') ||
+            entry.bookmark ||
+            (entry.segmentType && entry.segmentType !== 'Body')
+          );
+        }
+        return false;
+      });
+    } catch (e) {
+      console.error('Failed to read translations while checking duplication', e);
+      return false;
+    }
+  };
+
+  const executeDuplicateSource = (sourceToDuplicate: Source, includeTranslations: boolean) => {
     const now = Date.now();
+    let newId = new Date().toISOString();
+    if (sources.some(s => s.id === newId)) {
+      newId = `${newId}-${Math.random().toString(36).slice(2, 7)}`;
+    }
+
     const newSource: Source = {
-      ...source,
-      id: new Date().toISOString(),
-      filename: `${source.filename} (Copy)`,
+      ...sourceToDuplicate,
+      id: newId,
+      filename: `${sourceToDuplicate.filename} (Copy)`,
       created: now,
       modified: now,
     };
+
+    if (includeTranslations) {
+      const rawTranslations = localStorage.getItem(`translations_${sourceToDuplicate.id}`);
+      if (rawTranslations !== null) {
+        if (!handleSetItem(`translations_${newSource.id}`, rawTranslations)) {
+          setDuplicatePromptSource(null);
+          return;
+        }
+      }
+    }
+
     const updatedSources = [...sources, newSource];
     if (handleSetItem('sources', JSON.stringify(updatedSources))) {
       setSources(updatedSources);
+      setDuplicatePromptSource(null);
+    } else if (includeTranslations) {
+      localStorage.removeItem(`translations_${newSource.id}`);
+      updateStorageVersion();
+      setDuplicatePromptSource(null);
+    }
+  };
+
+  const handleDuplicateSource = (source: Source) => {
+    if (hasExistingTranslations(source)) {
+      setDuplicatePromptSource(source);
+    } else {
+      executeDuplicateSource(source, false);
     }
   };
 
@@ -928,6 +993,15 @@ const App: React.FC = () => {
             onRename={(newFilename) => finalizeImport(conflictData, newFilename)}
             existingFilename={conflictData.source.filename}
             sources={sources}
+          />
+        )}
+        {duplicatePromptSource && (
+          <DuplicateSourceModal
+            show={!!duplicatePromptSource}
+            onHide={() => setDuplicatePromptSource(null)}
+            onDuplicateWithoutTranslations={() => executeDuplicateSource(duplicatePromptSource, false)}
+            onDuplicateWithTranslations={() => executeDuplicateSource(duplicatePromptSource, true)}
+            sourceFilename={duplicatePromptSource.filename || duplicatePromptSource.title}
           />
         )}
         {error && (
